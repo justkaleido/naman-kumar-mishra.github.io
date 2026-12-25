@@ -44,7 +44,7 @@
   /* ---------- What is printed on the paper ---------- */
 
   const SUITES = ['ledger', 'settlement', 'fx_rates', 'payments', 'statements', 'limits', 'margin', 'orders', 'reports'];
-  const TESTS = ['balances_match', 'date_rolls_over_weekend', 'rate_rounds_half_even', 'duplicate_is_rejected', 'totals_match_source', 'limit_is_enforced', 'order_is_accepted', 'retry_is_idempotent', 'schema_matches', 'row_counts_match', 'null_amount_is_rejected', 'cutoff_is_respected'];
+  const TESTS = ['balances_match', 'date_rolls_over_weekend', 'rate_rounds_half_even', 'duplicate_is_rejected', 'totals_match_source', 'limit_is_enforced', 'order_is_accepted', 'retry_is_idempotent', 'schema_matches', 'row_counts_match', 'null_amount_is_rejected', 'cutoff_is_respected', 'fees_add_up', 'refund_posts', 'report_is_sent', 'lock_expires', 'zero_is_allowed'];
 
   function printLog(width, strip, scale, topCopy) {
     const c = document.createElement('canvas');
@@ -65,6 +65,11 @@
     const fails = [];
     let clock = 9067 - LOG_LENGTH / LINE * 5;
     x.textBaseline = 'middle';
+    x.font = `450 ${size}px Martian, monospace`;
+    /* Phones print only the names that fit, and no name comes twice in a row */
+    const tests = TESTS.filter(name => !narrow || x.measureText(`00:00:00 PASS test_${name}`).width < right - left);
+    let last = 0;
+    const nextTest = () => tests[last = (last + 1 + Math.floor(random() * (tests.length - 1))) % tests.length];
     x.save();
     x.beginPath();
     x.rect(0, 0, right, LOG_LENGTH);
@@ -73,7 +78,7 @@
       clock += 1 + Math.floor(random() * 8);
       const fail = random() < .06 && y < LOG_LENGTH - BAR * 2;
       const time = [clock / 3600, clock / 60 % 60, clock % 60].map(v => String(Math.floor(v)).padStart(2, '0')).join(':');
-      const text = `${time} ${fail ? 'FAIL' : 'PASS'} ${narrow ? '' : `tests/${pick(SUITES)} `}test_${pick(TESTS)}`;
+      const text = `${time} ${fail ? 'FAIL' : 'PASS'} ${narrow ? '' : `tests/${pick(SUITES)} `}test_${nextTest()}`;
       x.font = `${fail ? 800 : 450} ${size}px Martian, monospace`;
       x.fillStyle = topCopy ? (fail ? '#1b1e5c' : '#1b1e5ccc') : '#2b2e8f70';
       x.fillText(text, left, y);
@@ -199,7 +204,7 @@
   const white = ply({ rows: 280, cols: 12, length: 7, phase: 0, ink: topInk, stock: [1, 1, 1], shade: [.27, .29, .64] });
   const pink = ply({ rows: 160, cols: 6, length: 6, phase: 2, ink: copyInk, stock: [1, .70, .78], shade: [.80, .38, .62] });
   const canary = ply({ rows: 160, cols: 6, length: 6, phase: 4, ink: copyInk, stock: [1, .86, .36], shade: [.90, .60, .30] });
-  const plies = [white, pink, canary];
+  const plies = [canary, pink, white];
 
   /* ---------- Shape ---------- */
 
@@ -216,17 +221,20 @@
     middle = (pixel(box.right) + pixel(box.left)) / 2;
     land = pixel(box.top + scrollY);
     const room = (land - 60) / S;
-    tall = clamp((room - .375) / .48, 0, 1);
+    tall = clamp((room - .375) / .5, 0, 1);
     low = clamp(room / .375, .4, 1);
     up = S * mix(.335 * low, .775, tall);
     /* In a short window the paper bends sooner and runs flatter, so its curls still fit */
     const flatten = keys => keys.map(([s, lean, heading, roll]) => [s < .3 ? s * low : s, s < .1 ? lean : 90 - (90 - lean) * low, heading, roll * low]);
     white.keys = flatten(WHITE.wide.map((w, i) => w.map((v, k) => mix(v, WHITE.tall[i][k], tall))));
-    pink.keys = flatten(PINK);
-    canary.keys = flatten(CANARY);
     white.start = [0, 0, 0];
+    pink.keys = flatten(PINK);
     pink.start = [mix(-1.9, -1.5, tall), mix(-.064 * low, .175, tall), mix(-1.1, -.8, tall)];
-    canary.start = [mix(2.2, 1.6, tall), mix(-.044 * low, .275, tall), mix(-1.5, -1.4, tall)];
+    /* The yellow copy comes in from the right. Phones have no room there, so it rises above the pink one instead */
+    const roomy = W / S > 1.2;
+    canary.keys = flatten(roomy ? CANARY : PINK);
+    canary.start = roomy ? [mix(2.2, 1.6, tall), mix(-.044 * low, .275, tall), mix(-1.5, -1.4, tall)]
+      : [pink.start[0], pink.start[1] + mix(.12 * low, .325, tall), mix(-1.9, -1.6, tall)];
   }
 
   function shape(p, time, sway) {
@@ -382,6 +390,7 @@
       gl.uniform3fv(paint.at.shade, p.shade);
       gl.bindVertexArray(p.vao);
       gl.drawElements(gl.TRIANGLES, p.size, gl.UNSIGNED_SHORT, 0);
+      if (p === canary) gl.clear(gl.DEPTH_BUFFER_BIT); /* the other two always pass in front of it */
     }
     gl.bindVertexArray(null);
     return [distance, eye];
